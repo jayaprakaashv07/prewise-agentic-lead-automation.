@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 ﻿# Agentic AI Lead Automation System
 
 ## Project Overview
@@ -36,3 +37,6 @@ The architecture is organized into nine workflows:
 7. **WF07 Human Review and Escalation** — Supports manual review and escalation of leads requiring human judgment.
 8. **WF08 Error Handling and Recovery** — Handles workflow failures, records recovery information, and supports retry or escalation paths.
 9. **WF09 Evaluation and Testing** — Provides the structure for testing workflow behavior, evaluation cases, and measurable lead-processing outcomes.
+=======
+# prewise-agentic-lead-automation
+>>>>>>> origin/main
