@@ -1,0 +1,639 @@
+{
+  "id": "QhyvlT14ogZR4UQO",
+  "name": "WF07 – Human Review and Escalation",
+  "nodes": [
+    {
+      "id": "766ed35b-d5b3-47ae-8cf9-ef5ccf32b252",
+      "name": "Receive Review Request",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "30b999c3-6da9-4abf-a581-411359e38cc3",
+      "name": "Build Review Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Minimal, non-sensitive review payload (no email or phone).\nconst d = $json;\nconst PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'];\nconst STATUSES = ['PENDING', 'IN_REVIEW', 'APPROVED', 'REJECTED', 'CLOSED'];\nconst prioIn = String(d.review_priority || '').trim().toUpperCase();\nconst priority = PRIORITIES.indexOf(prioIn) >= 0 ? prioIn : 'NORMAL';\nconst statusIn = 'PENDING';\nconst status = STATUSES.indexOf(statusIn) >= 0 ? statusIn : 'PENDING';\nconst review_data = {\n  name: d.name || null,\n  source: d.source || null,\n  campaign: d.campaign || null,\n  message_excerpt: String(d.message || '').slice(0, 500),\n  qualification: d.qualification || null,\n  score: d.score !== undefined ? d.score : null,\n  flags: { injection_detected: !!(d.qualification && d.qualification.injection_detected), sensitive: !!(d.qualification && d.qualification.sensitive) }\n};\nreturn { json: { lead_id: d.lead_id || null, reason: String(d.review_reason || 'unspecified').slice(0, 300), priority, status, review_data: JSON.stringify(review_data) } };"
+      }
+    },
+    {
+      "id": "6bea1c97-df06-44cb-abe4-55812ed61b21",
+      "name": "Create Review Queue Row",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        496,
+        128
+      ],
+      "parameters": {
+        "tableId": "human_review_queue",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "lead_id",
+              "fieldValue": "={{ $json.lead_id }}"
+            },
+            {
+              "fieldId": "reason",
+              "fieldValue": "={{ $json.reason }}"
+            },
+            {
+              "fieldId": "priority",
+              "fieldValue": "={{ $json.priority }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "={{ $json.status }}"
+            },
+            {
+              "fieldId": "review_data",
+              "fieldValue": "={{ $json.review_data }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "id": "89760c36-e1d7-493f-a7db-dab151f3c680",
+      "name": "Receive Reviewer Decision (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        224
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "authentication": "headerAuth",
+        "path": "prewise-review-decision",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "7c368701-c193-491e-bde5-4613f0d3a9bd",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "o5y60ApogelbAqjp",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "f31f56ca-afaa-4b94-b88a-0fb77826bbbb",
+      "name": "Validate Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        528
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const b = (typeof $json.body === 'object' && $json.body) ? $json.body : {};\nconst review_id = String(b.review_id || '').trim();\nconst decision = String(b.decision || '').trim().toLowerCase();\nconst reviewer = String(b.reviewer || '').trim().slice(0, 120);\nconst errors = [];\nif (!review_id) errors.push('review_id is required');\nif (decision !== 'approved' && decision !== 'rejected') errors.push('decision must be approved or rejected');\nif (!reviewer) errors.push('reviewer is required');\nreturn { json: { ok: errors.length === 0, errors, review_id, status: decision === 'approved' ? 'APPROVED' : (decision === 'rejected' ? 'REJECTED' : ''), reviewer, notes: String(b.notes || '').slice(0, 1000), reviewed_at: new Date().toISOString() } };"
+      }
+    },
+    {
+      "id": "44cc44c3-d298-4966-837d-074797892778",
+      "name": "Is Decision Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        496,
+        528
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1b5f5886-7879-4b91-9c0c-2f4ce5e39d3b",
+      "name": "Get Review Record",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        720,
+        448
+      ],
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "human_review_queue",
+        "limit": 1,
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.review_id }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "b1f94a7b-d91b-4cb0-809e-86f145777cf8",
+      "name": "Is Review Open?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        944,
+        448
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ [\"PENDING\", \"IN_REVIEW\"].includes($json.status) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "37d0d619-7f49-4e05-9b4b-496e59130e27",
+      "name": "Record Decision in Review Queue",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1168,
+        352
+      ],
+      "parameters": {
+        "operation": "update",
+        "tableId": "human_review_queue",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Validate Decision\").item.json.review_id }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "neq",
+              "keyValue": "APPROVED"
+            },
+            {
+              "keyName": "status",
+              "condition": "neq",
+              "keyValue": "REJECTED"
+            },
+            {
+              "keyName": "status",
+              "condition": "neq",
+              "keyValue": "CLOSED"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "={{ $(\"Validate Decision\").item.json.status }}"
+            },
+            {
+              "fieldId": "reviewer",
+              "fieldValue": "={{ $(\"Validate Decision\").item.json.reviewer }}"
+            },
+            {
+              "fieldId": "reviewer_notes",
+              "fieldValue": "={{ $(\"Validate Decision\").item.json.notes }}"
+            },
+            {
+              "fieldId": "reviewed_at",
+              "fieldValue": "={{ $(\"Validate Decision\").item.json.reviewed_at }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "id": "5c9444fb-a981-4586-b163-8dc8df28b71c",
+      "name": "Log Review Decision Event",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1392,
+        352
+      ],
+      "parameters": {
+        "tableId": "lead_events",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "lead_id",
+              "fieldValue": "={{ $(\"Get Review Record\").item.json.lead_id }}"
+            },
+            {
+              "fieldId": "event_type",
+              "fieldValue": "review_decision"
+            },
+            {
+              "fieldId": "event_data",
+              "fieldValue": "={{ JSON.stringify({ review_id: $(\"Validate Decision\").item.json.review_id, decision: $(\"Validate Decision\").item.json.status, reviewer: $(\"Validate Decision\").item.json.reviewer }) }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "id": "1861eb64-7b38-46d5-a1d4-dea47c9c12cb",
+      "name": "Respond Decision Result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1616,
+        528
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($(\"Validate Decision\").item.json.ok ? { status: \"recorded\", review_id: $(\"Validate Decision\").item.json.review_id, decision: $(\"Validate Decision\").item.json.status } : { status: \"rejected\", errors: $(\"Validate Decision\").item.json.errors }) }}",
+        "options": {
+          "responseCode": "={{ $(\"Validate Decision\").item.json.ok ? 200 : 422 }}"
+        }
+      }
+    },
+    {
+      "id": "8fa2d69d-4cb2-476b-a608-7a50a0ddf691",
+      "name": "Respond Review Not Open",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1168,
+        544
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"rejected\", errors: [\"review not found or not open (must be PENDING or IN_REVIEW)\"] }) }}",
+        "options": {
+          "responseCode": 409
+        }
+      }
+    },
+    {
+      "id": "1e608a9c-7eea-4379-8a06-b2b861f60c8e",
+      "name": "Hourly Escalation Check",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        448
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "817cec4c-78ae-4df4-8be6-5c68a3905f93",
+      "name": "Get Pending Reviews",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        272,
+        576
+      ],
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "human_review_queue",
+        "limit": 100,
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "PENDING"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "id": "923dcab7-d009-44e7-ae39-bc0767cb0d0d",
+      "name": "Find Overdue Reviews",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        576
+      ],
+      "parameters": {
+        "jsCode": "// Pending longer than 24h => escalate. Zero overdue items ends the branch.\nconst cutoff = Date.now() - 24 * 60 * 60 * 1000;\nreturn $input.all().filter(i => i.json.id && i.json.created_at && new Date(i.json.created_at).getTime() < cutoff).map(i => ({ json: { id: i.json.id } }));"
+      }
+    },
+    {
+      "id": "62624fe9-08ee-4516-beb5-25f702950a1f",
+      "name": "Mark Review Escalated",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        720,
+        576
+      ],
+      "parameters": {
+        "operation": "update",
+        "tableId": "human_review_queue",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "IN_REVIEW"
+            },
+            {
+              "fieldId": "priority",
+              "fieldValue": "URGENT"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receive Review Request": {
+      "main": [
+        [
+          {
+            "node": "Build Review Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Review Record": {
+      "main": [
+        [
+          {
+            "node": "Create Review Queue Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive Reviewer Decision (POST)": {
+      "main": [
+        [
+          {
+            "node": "Validate Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Decision": {
+      "main": [
+        [
+          {
+            "node": "Is Decision Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Decision Valid?": {
+      "main": [
+        [
+          {
+            "node": "Get Review Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Decision Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Review Record": {
+      "main": [
+        [
+          {
+            "node": "Is Review Open?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Review Open?": {
+      "main": [
+        [
+          {
+            "node": "Record Decision in Review Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Review Not Open",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Decision in Review Queue": {
+      "main": [
+        [
+          {
+            "node": "Log Review Decision Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Review Decision Event": {
+      "main": [
+        [
+          {
+            "node": "Respond Decision Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hourly Escalation Check": {
+      "main": [
+        [
+          {
+            "node": "Get Pending Reviews",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Pending Reviews": {
+      "main": [
+        [
+          {
+            "node": "Find Overdue Reviews",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Overdue Reviews": {
+      "main": [
+        [
+          {
+            "node": "Mark Review Escalated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [
+    {
+      "id": "7f631399-a9de-4038-9e8a-4bfddb7a4713",
+      "name": "Create review record",
+      "nodeIds": [
+        "30b999c3-6da9-4abf-a581-411359e38cc3",
+        "6bea1c97-df06-44cb-abe4-55812ed61b21"
+      ],
+      "description": "Receives a flagged lead from scoring and stores a pending review without contact details"
+    },
+    {
+      "id": "7e4b088f-5262-49cc-8361-624ae9bc7ed1",
+      "name": "Handle reviewer decision",
+      "nodeIds": [
+        "f31f56ca-afaa-4b94-b88a-0fb77826bbbb",
+        "44cc44c3-d298-4966-837d-074797892778",
+        "1b5f5886-7879-4b91-9c0c-2f4ce5e39d3b",
+        "b1f94a7b-d91b-4cb0-809e-86f145777cf8",
+        "8fa2d69d-4cb2-476b-a608-7a50a0ddf691",
+        "37d0d619-7f49-4e05-9b4b-496e59130e27",
+        "5c9444fb-a981-4586-b163-8dc8df28b71c",
+        "1861eb64-7b38-46d5-a1d4-dea47c9c12cb"
+      ],
+      "description": "Checks the approve or reject call, saves it with reviewer and notes, and replies"
+    },
+    {
+      "id": "9a09216c-2766-4488-85ba-bcd1ec8342c1",
+      "name": "Escalate stale reviews",
+      "nodeIds": [
+        "817cec4c-78ae-4df4-8be6-5c68a3905f93",
+        "923dcab7-d009-44e7-ae39-bc0767cb0d0d",
+        "62624fe9-08ee-4516-beb5-25f702950a1f"
+      ],
+      "description": "Hourly: pending reviews older than 24 hours are marked escalated and urgent"
+    }
+  ]
+}

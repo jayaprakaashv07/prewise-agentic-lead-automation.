@@ -1,0 +1,568 @@
+{
+  "id": "hT2Oy1w4nQIDnck7",
+  "name": "WF02 – Website Lead Capture",
+  "nodes": [
+    {
+      "id": "2dbc6fb5-b62b-45fe-998d-c40490d1e5c1",
+      "name": "Receive Website Lead (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "authentication": "headerAuth",
+        "path": "prewise-website-lead-capture",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "46e60043-0008-4b0c-93e8-985e3e8a71c5",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "o5y60ApogelbAqjp",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "6d872c95-2a22-43a5-b19d-db8c91a87bfd",
+      "name": "Normalize and Validate Website Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Website form payload. Field names are assumptions: name, email, phone, message, company, website, campaign.\nconst b = (typeof $json.body === 'object' && $json.body) ? $json.body : {};\nconst t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);\nconst name = t(b.name || b.full_name, 200);\nconst emailRaw = t(b.email, 200);\nconst phoneRaw = t(b.phone || b.mobile, 50);\nconst email = emailRaw.toLowerCase();\nconst phoneDigits = phoneRaw.replace(/[^0-9+]/g, '');\nconst errors = [];\nif (name.length < 2) errors.push('name is required (min 2 characters)');\nconst emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email);\nconst phoneOk = phoneDigits.replace(/[^0-9]/g, '').length >= 7;\nif (!emailOk && !phoneOk) errors.push('a valid email or phone is required');\nif (emailRaw && !emailOk) errors.push('email format is invalid');\nif (!t(b.message, 4000)) errors.push('message is required');\nreturn { json: {\n  is_valid: errors.length === 0,\n  validation_errors: errors,\n  name,\n  email_raw: emailOk ? emailRaw : '',\n  email: emailOk ? email : '',\n  phone_raw: phoneOk ? phoneRaw : '',\n  phone: phoneOk ? phoneDigits : '',\n  message: t(b.message, 4000),\n  company: t(b.company, 200),\n  website: t(b.website, 300),\n  campaign: t(b.campaign, 200),\n  source: 'website',\n  contact_consent: ['true', 'yes', '1'].indexOf(String(b.contact_consent !== undefined ? b.contact_consent : b.consent).trim().toLowerCase()) >= 0\n} };"
+      }
+    },
+    {
+      "id": "841c5a2c-fcce-47c1-8c02-f5b703bc30b4",
+      "name": "Is Lead Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        496,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3ac2f9cb-987b-4624-b95a-49ba2d008d35",
+      "name": "Check Existing Lead by Contact",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        800,
+        224
+      ],
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "leads",
+        "limit": 1,
+        "filterType": "string",
+        "filterString": "={{ $json.email ? \"normalized_email=eq.\" + $json.email : \"normalized_phone=eq.\" + $json.phone }}"
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "a67c346e-c674-478d-8e2a-2eeffedf5066",
+      "name": "Does Lead Already Exist?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1024,
+        224
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5bb378af-b69a-430d-bb5b-2111c5d4add6",
+      "name": "Respond 200 Duplicate Lead",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\":\"duplicate\",\"message\":\"Lead already exists; nothing was overwritten.\"}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "63d33a24-fc10-4772-b87f-ca4f739d32c4",
+      "name": "Insert Website Lead",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1328,
+        608
+      ],
+      "parameters": {
+        "tableId": "leads",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "full_name",
+              "fieldValue": "={{ $(\"Normalize and Validate Website Lead\").item.json.name }}"
+            },
+            {
+              "fieldId": "email",
+              "fieldValue": "={{ $(\"Normalize and Validate Website Lead\").item.json.email_raw }}"
+            },
+            {
+              "fieldId": "normalized_email",
+              "fieldValue": "={{ $(\"Normalize and Validate Website Lead\").item.json.email }}"
+            },
+            {
+              "fieldId": "phone",
+              "fieldValue": "={{ $(\"Normalize and Validate Website Lead\").item.json.phone_raw }}"
+            },
+            {
+              "fieldId": "normalized_phone",
+              "fieldValue": "={{ $(\"Normalize and Validate Website Lead\").item.json.phone }}"
+            },
+            {
+              "fieldId": "company",
+              "fieldValue": "={{ $(\"Normalize and Validate Website Lead\").item.json.company }}"
+            },
+            {
+              "fieldId": "website",
+              "fieldValue": "={{ $(\"Normalize and Validate Website Lead\").item.json.website }}"
+            },
+            {
+              "fieldId": "source",
+              "fieldValue": "website"
+            },
+            {
+              "fieldId": "message",
+              "fieldValue": "={{ $(\"Normalize and Validate Website Lead\").item.json.message }}"
+            },
+            {
+              "fieldId": "contact_consent",
+              "fieldValue": "={{ $(\"Normalize and Validate Website Lead\").item.json.contact_consent === true }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "07c8ed0b-b34e-4f9c-b3fc-dd27f1c97191",
+      "name": "Restore Lead Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1552,
+        416
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ Object.assign({}, $(\"Normalize and Validate Website Lead\").item.json, { lead_db_id: $json.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "30f193ba-4805-439e-894b-c9e56cf64c0f",
+      "name": "Run Shared Lead Processing (WF03)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1776,
+        416
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "uTse3oic0AnH2AKw"
+        },
+        "options": {}
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "953bf5c3-a5ea-4b3d-aea1-dd30470ab7c6",
+      "name": "Respond 200 Lead Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2000,
+        320
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\":\"accepted\"}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "9823eed4-5937-491c-880b-40aac502abe8",
+      "name": "Classify Insert Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        800
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const err = $json.error || {};\nconst text = JSON.stringify([err.message, err.description, err.code, $json.message, $json.code]).toLowerCase();\nconst is_duplicate = text.includes('duplicate') || text.includes('23505') || text.includes('unique');\nreturn { json: { is_duplicate, error_message: err.message || $json.message || 'Unknown Supabase error' } };"
+      }
+    },
+    {
+      "id": "08a522da-3d0f-477b-a774-2d8b3741f7f5",
+      "name": "Is Duplicate Insert Error?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1776,
+        800
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "dc02bb47-d89f-467b-b008-102b048d8e48",
+      "name": "Respond 200 Duplicate Lead (Insert Conflict)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2000,
+        704
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\":\"duplicate\",\"message\":\"Lead already exists; nothing was overwritten.\"}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "22d6de72-10c5-4ac4-9b64-8a10fdd1dc91",
+      "name": "Respond 500 Save Failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2000,
+        896
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\":\"error\",\"message\":\"Lead could not be saved.\"}",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    },
+    {
+      "id": "e7f50350-cee5-479e-ae07-b0cc13766b86",
+      "name": "Respond 500 Processing Failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2000,
+        512
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"status\":\"error\",\"message\":\"Lead was saved but processing failed.\"}",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    },
+    {
+      "id": "4c4575bd-4bee-40c4-ae07-f06f87179420",
+      "name": "Respond 422 Invalid Lead",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        912,
+        288
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"rejected\", errors: $json.validation_errors }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receive Website Lead (POST)": {
+      "main": [
+        [
+          {
+            "node": "Normalize and Validate Website Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize and Validate Website Lead": {
+      "main": [
+        [
+          {
+            "node": "Is Lead Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Lead Valid?": {
+      "main": [
+        [
+          {
+            "node": "Check Existing Lead by Contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 422 Invalid Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Existing Lead by Contact": {
+      "main": [
+        [
+          {
+            "node": "Does Lead Already Exist?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Does Lead Already Exist?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Duplicate Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Insert Website Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Website Lead": {
+      "main": [
+        [
+          {
+            "node": "Restore Lead Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify Insert Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Lead Context": {
+      "main": [
+        [
+          {
+            "node": "Run Shared Lead Processing (WF03)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Shared Lead Processing (WF03)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Lead Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 500 Processing Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Insert Error": {
+      "main": [
+        [
+          {
+            "node": "Is Duplicate Insert Error?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Duplicate Insert Error?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Duplicate Lead (Insert Conflict)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 500 Save Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [
+    {
+      "id": "0005763d-25d9-4f67-8a3c-ea2f9fcfb862",
+      "name": "Validate website lead",
+      "nodeIds": [
+        "6d872c95-2a22-43a5-b19d-db8c91a87bfd",
+        "841c5a2c-fcce-47c1-8c02-f5b703bc30b4"
+      ],
+      "description": "Cleans the website form POST and rejects leads without a name, message, or valid email or phone"
+    },
+    {
+      "id": "db1372be-bd72-4f80-a925-f53f819461c9",
+      "name": "Look up existing lead",
+      "nodeIds": [
+        "3ac2f9cb-987b-4624-b95a-49ba2d008d35",
+        "a67c346e-c674-478d-8e2a-2eeffedf5066"
+      ],
+      "description": "Searches leads by email or phone so a repeat submission never overwrites an existing lead"
+    },
+    {
+      "id": "a364b2c9-ceed-4906-85d3-38417489721d",
+      "name": "Save and process lead",
+      "nodeIds": [
+        "63d33a24-fc10-4772-b87f-ca4f739d32c4",
+        "9823eed4-5937-491c-880b-40aac502abe8",
+        "08a522da-3d0f-477b-a774-2d8b3741f7f5",
+        "dc02bb47-d89f-467b-b008-102b048d8e48",
+        "22d6de72-10c5-4ac4-9b64-8a10fdd1dc91",
+        "07c8ed0b-b34e-4f9c-b3fc-dd27f1c97191",
+        "30f193ba-4805-439e-894b-c9e56cf64c0f",
+        "e7f50350-cee5-479e-ae07-b0cc13766b86",
+        "953bf5c3-a5ea-4b3d-aea1-dd30470ab7c6"
+      ],
+      "description": "Inserts the new lead, hands it to shared processing, and answers 200 on success"
+    }
+  ]
+}

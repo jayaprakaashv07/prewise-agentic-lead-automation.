@@ -1,0 +1,290 @@
+{
+  "id": "Yp4E1QQo6CDCzA2m",
+  "name": "WF06 – Follow-up Scheduler",
+  "nodes": [
+    {
+      "id": "49cb1fe5-7639-42a6-9864-87899198b16a",
+      "name": "Receive Follow-up Request",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "409681b5-cad3-45e1-9dcf-b703fe06d864",
+      "name": "Compute Follow-up Schedule",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Delay by lead temperature, then move into business hours (09:00-18:00 IST, Mon-Sat).\nconst d = $json;\nconst temp = String(d.lead_temperature || 'cold').toLowerCase();\nconst delayMin = temp === 'hot' ? 15 : (temp === 'warm' ? 24 * 60 : 72 * 60);\nconst IST = 330; // minutes offset from UTC\nlet t = new Date(Date.now() + delayMin * 60000);\nconst toIst = (x) => new Date(x.getTime() + IST * 60000);\nlet ist = toIst(t);\nconst hour = ist.getUTCHours();\nif (hour >= 18) { ist = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + 1, 9, 0, 0)); }\nelse if (hour < 9) { ist = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), 9, 0, 0)); }\nif (ist.getUTCDay() === 0) { ist = new Date(ist.getTime() + 24 * 3600000); }\nconst scheduled = new Date(ist.getTime() - IST * 60000);\nconst channel = d.email ? 'email' : (d.phone ? 'phone' : 'none');\nconst payload = { name: d.name || null, temperature: temp, score: d.score !== undefined ? d.score : null, requirements: d.qualification && d.qualification.requirements ? d.qualification.requirements : null, template: temp === 'hot' ? 'priority_followup' : (temp === 'warm' ? 'standard_followup' : 'nurture_followup') };\nreturn { json: { lead_id: d.lead_id || null, channel, scheduled_at: scheduled.toISOString(), timezone: 'Asia/Kolkata', status: 'PENDING', payload: JSON.stringify(payload) } };"
+      }
+    },
+    {
+      "id": "88b00489-44da-4805-a2b8-24cbc3d5d609",
+      "name": "Check Existing Pending Job",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "followup_jobs",
+        "limit": 1,
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "lead_id",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Compute Follow-up Schedule\").item.json.lead_id }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "PENDING"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "f320fde7-93dc-4afa-8367-cca63aa1b135",
+      "name": "Pending Job Already Exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a6d67c7a-e36c-4d3f-ba6d-5663fd7c4d35",
+      "name": "Skip Duplicate Job",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "result",
+              "value": "skipped_duplicate_pending_job",
+              "type": "string"
+            },
+            {
+              "id": "s2",
+              "name": "followup_job_id",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "018fb2fb-6539-4ccd-8874-d4378cff7b0a",
+      "name": "Create Follow-up Job",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        896,
+        192
+      ],
+      "parameters": {
+        "tableId": "followup_jobs",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "lead_id",
+              "fieldValue": "={{ $(\"Compute Follow-up Schedule\").item.json.lead_id }}"
+            },
+            {
+              "fieldId": "channel",
+              "fieldValue": "={{ $(\"Compute Follow-up Schedule\").item.json.channel }}"
+            },
+            {
+              "fieldId": "scheduled_at",
+              "fieldValue": "={{ $(\"Compute Follow-up Schedule\").item.json.scheduled_at }}"
+            },
+            {
+              "fieldId": "timezone",
+              "fieldValue": "={{ $(\"Compute Follow-up Schedule\").item.json.timezone }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "PENDING"
+            },
+            {
+              "fieldId": "attempt_count",
+              "fieldValue": "0"
+            },
+            {
+              "fieldId": "max_attempts",
+              "fieldValue": "3"
+            },
+            {
+              "fieldId": "payload",
+              "fieldValue": "={{ $(\"Compute Follow-up Schedule\").item.json.payload }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "id": "43ea6ef3-8bab-45a9-bbc9-1c43b8dcb99b",
+      "name": "Log Follow-up Scheduled Event",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        192
+      ],
+      "parameters": {
+        "tableId": "lead_events",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "lead_id",
+              "fieldValue": "={{ $(\"Compute Follow-up Schedule\").item.json.lead_id }}"
+            },
+            {
+              "fieldId": "event_type",
+              "fieldValue": "followup_scheduled"
+            },
+            {
+              "fieldId": "event_data",
+              "fieldValue": "={{ JSON.stringify({ followup_job_id: $json.id, scheduled_at: $(\"Compute Follow-up Schedule\").item.json.scheduled_at, channel: $(\"Compute Follow-up Schedule\").item.json.channel }) }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receive Follow-up Request": {
+      "main": [
+        [
+          {
+            "node": "Compute Follow-up Schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Follow-up Schedule": {
+      "main": [
+        [
+          {
+            "node": "Check Existing Pending Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Existing Pending Job": {
+      "main": [
+        [
+          {
+            "node": "Pending Job Already Exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pending Job Already Exists?": {
+      "main": [
+        [
+          {
+            "node": "Skip Duplicate Job",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Follow-up Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Follow-up Job": {
+      "main": [
+        [
+          {
+            "node": "Log Follow-up Scheduled Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  }
+}

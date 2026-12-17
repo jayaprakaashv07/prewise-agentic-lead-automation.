@@ -1,0 +1,229 @@
+{
+  "id": "aiMEqcvieG5kGZnf",
+  "name": "WF08 – Error Handling and Recovery",
+  "nodes": [
+    {
+      "id": "d9f9f7ff-b50e-4a87-8cb3-5719fd8d3f65",
+      "name": "Workflow Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "96b7f88e-9c33-4f2b-9e9f-dcbbdd0cb92c",
+      "name": "Build Error Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Keep only metadata. No lead payloads, no credentials.\nconst e = $json;\nconst ex = e.execution || {};\nconst err = ex.error || {};\nconst record = {\n  workflow_name: e.workflow ? e.workflow.name : null,\n  workflow_id: e.workflow ? e.workflow.id : null,\n  execution_id: ex.id || null,\n  failed_node: ex.lastNodeExecuted || null,\n  message: String(err.message || 'unknown error').slice(0, 500),\n  occurred_at: new Date().toISOString()\n};\nreturn { json: { event_type: 'workflow_error', event_data: JSON.stringify(record) } };"
+      }
+    },
+    {
+      "id": "b829c472-98ee-4e0d-887a-242b28c87b21",
+      "name": "Log Workflow Error Event",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "tableId": "lead_events",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "event_type",
+              "fieldValue": "={{ $json.event_type }}"
+            },
+            {
+              "fieldId": "event_data",
+              "fieldValue": "={{ $json.event_data }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "id": "461f32a9-b340-4743-b895-ac9006038939",
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        224
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a25e593a-3df2-44e1-a669-9db54fea9f74",
+      "name": "Get Failed Follow-up Jobs",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        224,
+        224
+      ],
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "followup_jobs",
+        "limit": 100,
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "FAILED"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "id": "10a304a6-8803-4bc3-8213-007207cae235",
+      "name": "Select Retryable Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        224
+      ],
+      "parameters": {
+        "jsCode": "// This workflow is the only place that counts a failed attempt: each FAILED job below its limit is processed once (count + 1).\n// Jobs at the limit (max 3) are skipped, so they stay FAILED and are never requeued. A job reaching the limit is written back as FAILED.\nconst backoff = Date.now() - 15 * 60 * 1000;\nconst limitOf = (j) => Math.min(Number(j.max_attempts) || 3, 3);\nreturn $input.all()\n  .filter(i => i.json.id && (Number(i.json.attempt_count) || 0) < limitOf(i.json) && new Date(i.json.updated_at || i.json.created_at).getTime() < backoff)\n  .map(i => {\n    const n = (Number(i.json.attempt_count) || 0) + 1;\n    return { json: { id: i.json.id, attempt_count: n, next_status: n >= limitOf(i.json) ? 'FAILED' : 'PENDING' } };\n  });"
+      }
+    },
+    {
+      "id": "46f444e7-487e-4a5c-b4a8-f73bba5a2ce3",
+      "name": "Requeue Failed Job",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        672,
+        224
+      ],
+      "parameters": {
+        "operation": "update",
+        "tableId": "followup_jobs",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "={{ $json.next_status }}"
+            },
+            {
+              "fieldId": "attempt_count",
+              "fieldValue": "={{ $json.attempt_count }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Workflow Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Record": {
+      "main": [
+        [
+          {
+            "node": "Log Workflow Error Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Failed Follow-up Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Failed Follow-up Jobs": {
+      "main": [
+        [
+          {
+            "node": "Select Retryable Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Retryable Jobs": {
+      "main": [
+        [
+          {
+            "node": "Requeue Failed Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  }
+}

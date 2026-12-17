@@ -1,0 +1,628 @@
+{
+  "id": "J0bCBlfS5AKSqlIG",
+  "name": "WF01 – Instagram Lead Capture",
+  "nodes": [
+    {
+      "id": "f6fea47c-d921-4a3f-82d2-4dbcda982f4f",
+      "name": "Receive Instagram Lead (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "prewise-instagram-lead-capture",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "efdd9a1d-185f-4c3b-aa06-7c04481437a6",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "o5y60ApogelbAqjp",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "06f1e5a1-f2c6-478d-859a-95cafc04750c",
+      "name": "Normalize Lead Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const body = (typeof $json.body === 'object' && $json.body !== null) ? $json.body : {};\nconst headers = $json.headers || {};\n\n// Flatten Meta/Instagram lead-ad style field_data: [{name, values:[..]}]\nconst flat = Object.assign({}, body);\nif (Array.isArray(body.field_data)) {\n  for (const f of body.field_data) {\n    if (f && f.name) flat[String(f.name).toLowerCase()] = Array.isArray(f.values) ? f.values[0] : f.value;\n  }\n}\n\nconst pick = (...keys) => {\n  for (const k of keys) {\n    const v = flat[k];\n    if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();\n  }\n  return '';\n};\n\nlet name = pick('name', 'full_name', 'fullname', 'instagram_name');\nif (!name) name = [pick('first_name', 'firstname'), pick('last_name', 'lastname')].filter(Boolean).join(' ');\n\nconst email_raw = pick('email', 'email_address');\nconst email = email_raw.toLowerCase();\nconst phone_raw = pick('phone', 'phone_number', 'mobile', 'contact_number');\nlet phone = phone_raw;\nphone = phone.replace(/[^0-9+]/g, '');\nif (phone.indexOf('+') > 0) phone = phone.replace(/\\+/g, '');\n\nconst handleRaw = pick('instagram_handle', 'instagram', 'ig_handle', 'username', 'handle');\nconst instagram_handle = handleRaw ? handleRaw.replace(/^@/, '').toLowerCase() : '';\n\nreturn {\n  json: {\n    source: 'instagram',\n    source_lead_id: pick('lead_id', 'id', 'leadgen_id'),\n    name,\n    email,\n    email_raw,\n    phone,\n    phone_raw,\n    instagram_handle,\n    message: pick('message', 'comment', 'notes', 'inquiry'),\n    campaign: pick('campaign', 'campaign_name', 'ad_name', 'utm_campaign'),\n    submitted_at: pick('submitted_at', 'created_time', 'timestamp') || new Date().toISOString(),\n    received_at: new Date().toISOString(),\n    client_idempotency_key: String(headers['idempotency-key'] || '').trim(),\n    contact_consent: ['true', 'yes', '1'].indexOf(String(body.contact_consent !== undefined ? body.contact_consent : body.consent).trim().toLowerCase()) >= 0,\n    raw_payload: body,\n  },\n};"
+      }
+    },
+    {
+      "id": "c532dfc0-1c88-48f5-ae37-6bea8755373e",
+      "name": "Validate Required Lead Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const lead = $json;\nconst errors = [];\n\nif (!lead.name || lead.name.length < 2) errors.push('name is required (min 2 characters)');\n\nconst emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(lead.email || '');\nconst digits = (lead.phone || '').replace(/\\D/g, '');\nconst phoneOk = digits.length >= 7 && digits.length <= 15;\n\nif (lead.email && !emailOk) errors.push('email is not a valid address');\nif (lead.phone && !phoneOk) errors.push('phone must contain 7-15 digits');\nif (!emailOk && !phoneOk) errors.push('a valid email or phone number is required');\n\nreturn { json: Object.assign({}, lead, { is_valid: errors.length === 0, validation_errors: errors }) };"
+      }
+    },
+    {
+      "id": "1d4c1239-8d8f-4243-b07f-3b4c571a3471",
+      "name": "Generate Idempotency Key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto = require('crypto');\nconst lead = $json;\n\n// Priority: caller-supplied key > source lead id > contact + campaign fingerprint\nlet basis;\nif (lead.client_idempotency_key) basis = 'client:' + lead.client_idempotency_key;\nelse if (lead.source_lead_id) basis = 'lead:' + lead.source_lead_id;\nelse basis = 'contact:' + [lead.email, lead.phone, lead.instagram_handle, lead.campaign].join('|');\n\nconst idempotency_key = crypto.createHash('sha256').update('instagram|' + basis).digest('hex');\n\n// Value stored in leads.source_lead_id and used for the duplicate lookup\nconst dedupe_value = lead.source_lead_id || idempotency_key;\n\nreturn { json: Object.assign({}, lead, { idempotency_key, dedupe_value }) };"
+      }
+    },
+    {
+      "id": "f2389fd8-7f61-4c8d-b67d-beca08bda0f6",
+      "name": "Is Lead Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        944,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5c5db461-9aca-4986-85ea-f1c14fc17b1b",
+      "name": "Check Existing Lead in Supabase",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        800,
+        224
+      ],
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "leads",
+        "limit": 1,
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "source",
+              "condition": "eq",
+              "keyValue": "instagram"
+            },
+            {
+              "keyName": "source_lead_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Generate Idempotency Key').item.json.dedupe_value }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "d8094ef8-cb00-480d-9d67-8c6cf6ec1486",
+      "name": "Does Lead Already Exist?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1024,
+        224
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.id ? \"yes\" : \"no\" }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c14e4ae1-d269-4f64-9e6f-8cfaf988fa38",
+      "name": "Respond 200 Duplicate Lead (Pre-check)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"duplicate\", message: \"Lead already received; not processed again.\", idempotency_key: $(\"Generate Idempotency Key\").item.json.idempotency_key }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "0da5a5cc-2829-4d50-ac45-6ca89feb4588",
+      "name": "Insert Lead in Supabase",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1328,
+        608
+      ],
+      "parameters": {
+        "tableId": "leads",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "full_name",
+              "fieldValue": "={{ $('Generate Idempotency Key').item.json.name }}"
+            },
+            {
+              "fieldId": "email",
+              "fieldValue": "={{ $('Generate Idempotency Key').item.json.email_raw }}"
+            },
+            {
+              "fieldId": "normalized_email",
+              "fieldValue": "={{ $('Generate Idempotency Key').item.json.email }}"
+            },
+            {
+              "fieldId": "phone",
+              "fieldValue": "={{ $('Generate Idempotency Key').item.json.phone_raw }}"
+            },
+            {
+              "fieldId": "normalized_phone",
+              "fieldValue": "={{ $('Generate Idempotency Key').item.json.phone }}"
+            },
+            {
+              "fieldId": "source",
+              "fieldValue": "={{ $('Generate Idempotency Key').item.json.source }}"
+            },
+            {
+              "fieldId": "source_lead_id",
+              "fieldValue": "={{ $('Generate Idempotency Key').item.json.dedupe_value }}"
+            },
+            {
+              "fieldId": "message",
+              "fieldValue": "={{ $('Generate Idempotency Key').item.json.message }}"
+            },
+            {
+              "fieldId": "contact_consent",
+              "fieldValue": "={{ $('Generate Idempotency Key').item.json.contact_consent === true }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "faf3c557-35c3-4c19-b2f5-83d0bb726321",
+      "name": "Restore Lead Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1552,
+        416
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ Object.assign({}, $('Generate Idempotency Key').item.json, { lead_db_id: $json.id }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "769294d8-421d-4964-a14c-0478946cf3c5",
+      "name": "Run Shared Lead Processing (WF03)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1776,
+        416
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "uTse3oic0AnH2AKw"
+        },
+        "options": {}
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "41d6a58d-cc48-4776-9d63-e49f5bab9ec0",
+      "name": "Respond 200 Lead Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2000,
+        320
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"accepted\", idempotency_key: $(\"Restore Lead Context\").item.json.idempotency_key }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "37bcd453-ca91-4875-b448-e5d91c9ccc25",
+      "name": "Classify Logging Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        800
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const err = $json.error || {};\nconst text = JSON.stringify([err.message, err.description, err.code, $json.message, $json.code]).toLowerCase();\nconst is_duplicate = text.includes('duplicate') || text.includes('23505') || text.includes('unique');\nreturn { json: { is_duplicate, error_message: err.message || $json.message || 'Unknown Supabase error' } };"
+      }
+    },
+    {
+      "id": "125d38c4-ee42-4eba-87f9-5829b92daeb7",
+      "name": "Is Duplicate Insert Error?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1776,
+        800
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_duplicate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "cf01aca9-8644-416f-a9e3-617ced2860c6",
+      "name": "Respond 200 Duplicate Lead (Insert Conflict)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2000,
+        704
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"duplicate\", message: \"Lead already received; not processed again.\" }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "e49c3134-3444-4be5-bad2-557b69c123e4",
+      "name": "Respond 500 Database Insert Failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2000,
+        896
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"error\", message: \"Lead could not be saved. Please retry.\" }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    },
+    {
+      "id": "98cdb394-2635-42ed-8afb-a6b254db3e0f",
+      "name": "Respond 500 Processing Failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2000,
+        512
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"error\", message: \"Lead was saved but processing failed.\", idempotency_key: $(\"Restore Lead Context\").item.json.idempotency_key }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    },
+    {
+      "id": "784ab051-1e76-4aff-975c-86bc25adc7e8",
+      "name": "Respond 422 Invalid Lead",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        912,
+        288
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"rejected\", errors: $json.validation_errors }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receive Instagram Lead (POST)": {
+      "main": [
+        [
+          {
+            "node": "Normalize Lead Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Lead Payload": {
+      "main": [
+        [
+          {
+            "node": "Validate Required Lead Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Required Lead Fields": {
+      "main": [
+        [
+          {
+            "node": "Generate Idempotency Key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Idempotency Key": {
+      "main": [
+        [
+          {
+            "node": "Is Lead Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Lead Valid?": {
+      "main": [
+        [
+          {
+            "node": "Check Existing Lead in Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 422 Invalid Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Existing Lead in Supabase": {
+      "main": [
+        [
+          {
+            "node": "Does Lead Already Exist?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Does Lead Already Exist?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Duplicate Lead (Pre-check)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Insert Lead in Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Lead in Supabase": {
+      "main": [
+        [
+          {
+            "node": "Restore Lead Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify Logging Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Lead Context": {
+      "main": [
+        [
+          {
+            "node": "Run Shared Lead Processing (WF03)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Shared Lead Processing (WF03)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Lead Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 500 Processing Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Logging Error": {
+      "main": [
+        [
+          {
+            "node": "Is Duplicate Insert Error?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Duplicate Insert Error?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Duplicate Lead (Insert Conflict)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 500 Database Insert Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [
+    {
+      "id": "841511fb-68c7-41bb-8082-505e6f741e39",
+      "name": "Validate lead",
+      "nodeIds": [
+        "06f1e5a1-f2c6-478d-859a-95cafc04750c",
+        "c532dfc0-1c88-48f5-ae37-6bea8755373e",
+        "1d4c1239-8d8f-4243-b07f-3b4c571a3471",
+        "f2389fd8-7f61-4c8d-b67d-beca08bda0f6"
+      ],
+      "description": "Cleans the raw Instagram POST, checks name and contact info, and creates the dedupe key"
+    },
+    {
+      "id": "fdfc8c2e-e52c-419a-b282-724e46b5257d",
+      "name": "Look up existing lead",
+      "nodeIds": [
+        "5c5db461-9aca-4986-85ea-f1c14fc17b1b",
+        "d8094ef8-cb00-480d-9d67-8c6cf6ec1486"
+      ],
+      "description": "Searches the leads table by source lead ID so repeat submissions are never written twice"
+    },
+    {
+      "id": "f298d055-91db-4139-90bd-cbc191fd4a82",
+      "name": "Save and process lead",
+      "nodeIds": [
+        "0da5a5cc-2829-4d50-ac45-6ca89feb4588",
+        "37bcd453-ca91-4875-b448-e5d91c9ccc25",
+        "125d38c4-ee42-4eba-87f9-5829b92daeb7",
+        "cf01aca9-8644-416f-a9e3-617ced2860c6",
+        "e49c3134-3444-4be5-bad2-557b69c123e4",
+        "faf3c557-35c3-4c19-b2f5-83d0bb726321",
+        "769294d8-421d-4964-a14c-0478946cf3c5",
+        "41d6a58d-cc48-4776-9d63-e49f5bab9ec0",
+        "98cdb394-2635-42ed-8afb-a6b254db3e0f"
+      ],
+      "description": "Inserts new leads only, hands them to WF03, and answers 200 success or 500 on any failure"
+    }
+  ]
+}

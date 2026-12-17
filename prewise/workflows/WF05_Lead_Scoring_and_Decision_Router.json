@@ -1,0 +1,526 @@
+{
+  "id": "CQCpMrlnkjU0gMLR",
+  "name": "WF05 – Lead Scoring and Decision Router",
+  "nodes": [
+    {
+      "id": "142fd08c-b108-4358-9e1a-3f51e7736f43",
+      "name": "Receive Qualified Lead",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "7111d3c2-5e16-488e-9871-700af52c8846",
+      "name": "Compute Score and Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        416
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Deterministic scoring (0-100). The model only extracts facts; it never sets the score.\nconst d = $json;\nconst q = d.qualification || {};\nconst W = {\n  budget: { none: 0, low: 6, medium: 14, high: 20, unknown: 4 },\n  urgency: { low: 3, medium: 9, high: 15, unknown: 2 },\n  business_need: { none: 0, vague: 6, clear: 12, strong: 15 },\n  decision_maker: { yes: 15, unknown: 6, no: 0 },\n  purchase_intent: { none: 0, low: 5, medium: 10, high: 15 },\n  service_fit: { poor: 0, partial: 5, good: 10, unknown: 3 }\n};\nconst breakdown = {};\nlet score = 0;\nfor (const k of Object.keys(W)) {\n  const v = W[k][q[k]];\n  breakdown[k] = v === undefined ? 0 : v;\n  score += breakdown[k];\n}\nconst hasEmail = /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(String(d.email || ''));\nconst hasPhone = String(d.phone || '').replace(/\\D/g, '').length >= 7;\nbreakdown.contact = (hasEmail ? 6 : 0) + (hasPhone ? 4 : 0);\nscore += breakdown.contact;\nscore = Math.max(0, Math.min(100, Math.round(Number(score) || 0)));\nconst injection = q.injection_detected === true;\nconst sensitive = q.sensitive === true;\nif (injection) score = Math.min(score, 50);\nlet temperature = score >= 75 ? 'hot' : (score >= 45 ? 'warm' : 'cold');\nconst leadTemperature = score >= 75 ? 'HOT' : (score >= 45 ? 'WARM' : 'COLD');\nconst confidence = typeof q.confidence === 'number' ? q.confidence : 0;\nconst lowConfidence = d.qualification_source === 'ai' && confidence < 0.5;\n\nlet route = 'follow_up';\nlet reason = '';\nif (d.opted_out === true) { route = 'opted_out'; reason = 'lead opted out'; }\nelse if (injection) { route = 'human_review'; reason = 'possible prompt injection in lead message'; }\nelse if (sensitive) { route = 'human_review'; reason = 'sensitive content in lead message'; }\nelse if (lowConfidence) { route = 'human_review'; reason = 'low model confidence'; }\nelse if (d.qualification_source === 'fallback' && temperature === 'hot') { route = 'human_review'; reason = 'hot lead scored from fallback rules'; }\n\nconst status = route === 'opted_out' ? 'opted_out' : (route === 'human_review' ? 'needs_review' : 'qualified');\nconst priority = (injection || sensitive) ? 'urgent' : (temperature === 'hot' ? 'high' : 'normal');\nconst dmRaw = String(q && q.decision_maker !== undefined && q.decision_maker !== null ? q.decision_maker : '').trim().toLowerCase();\nconst decisionMakerBool = ['yes', 'true'].includes(dmRaw) ? true : (['no', 'false'].includes(dmRaw) ? false : null);\nreturn { json: Object.assign({}, d, {\n  decision_maker_bool: decisionMakerBool, score, temperature, lead_temperature: leadTemperature, lead_status: status, score_breakdown: breakdown,\n  route, review_reason: reason, review_priority: priority,\n  qualification_json: JSON.stringify(q)\n}) };"
+      }
+    },
+    {
+      "id": "2f1ad6ff-1f4d-4818-8e61-c8d10947183b",
+      "name": "Update Lead Qualification",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        496,
+        320
+      ],
+      "parameters": {
+        "operation": "update",
+        "tableId": "leads",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.lead_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "qualification",
+              "fieldValue": "={{ $json.qualification_json }}"
+            },
+            {
+              "fieldId": "lead_score",
+              "fieldValue": "={{ $json.score }}"
+            },
+            {
+              "fieldId": "lead_temperature",
+              "fieldValue": "={{ $json.lead_temperature }}"
+            },
+            {
+              "fieldId": "lead_status",
+              "fieldValue": "={{ $json.lead_status }}"
+            },
+            {
+              "fieldId": "budget",
+              "fieldValue": "={{ $json.qualification.budget }}"
+            },
+            {
+              "fieldId": "urgency",
+              "fieldValue": "={{ $json.qualification.urgency }}"
+            },
+            {
+              "fieldId": "business_need",
+              "fieldValue": "={{ $json.qualification.business_need }}"
+            },
+            {
+              "fieldId": "purchase_intent",
+              "fieldValue": "={{ $json.qualification.purchase_intent }}"
+            },
+            {
+              "fieldId": "service_fit",
+              "fieldValue": "={{ $json.qualification.service_fit }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "id": "c2531e27-341f-4c4e-a0f6-731188d3ad3f",
+      "name": "Log Routing Decision",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        720,
+        320
+      ],
+      "parameters": {
+        "tableId": "lead_events",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "lead_id",
+              "fieldValue": "={{ $(\"Compute Score and Route\").item.json.lead_id }}"
+            },
+            {
+              "fieldId": "event_type",
+              "fieldValue": "lead_scored_and_routed"
+            },
+            {
+              "fieldId": "event_data",
+              "fieldValue": "={{ JSON.stringify({ score: $(\"Compute Score and Route\").item.json.score, temperature: $(\"Compute Score and Route\").item.json.temperature, route: $(\"Compute Score and Route\").item.json.route, reason: $(\"Compute Score and Route\").item.json.review_reason, breakdown: $(\"Compute Score and Route\").item.json.score_breakdown, qualification_source: $(\"Compute Score and Route\").item.json.qualification_source }) }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "id": "5aa136e3-6b61-4218-9db6-41e34ad541e2",
+      "name": "Route Decision",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        752,
+        176
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $(\"Compute Score and Route\").item.json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "opted_out"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "opted_out"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $(\"Compute Score and Route\").item.json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "human_review"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "human_review"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "follow_up"
+        }
+      }
+    },
+    {
+      "id": "d542f786-3d1f-47e4-b454-4d6e5d44c64b",
+      "name": "Stop - Lead Opted Out",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1136,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "o1",
+              "name": "lead_id",
+              "value": "={{ $(\"Compute Score and Route\").item.json.lead_id }}",
+              "type": "string"
+            },
+            {
+              "id": "o2",
+              "name": "route",
+              "value": "opted_out",
+              "type": "string"
+            },
+            {
+              "id": "o3",
+              "name": "score",
+              "value": "={{ $(\"Compute Score and Route\").item.json.score }}",
+              "type": "number"
+            },
+            {
+              "id": "o4",
+              "name": "lead_temperature",
+              "value": "={{ $(\"Compute Score and Route\").item.json.lead_temperature }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2ec04507-c02c-4c76-adc2-446f7755c0d5",
+      "name": "Prepare Review Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $('Compute Score and Route').item.json };"
+      }
+    },
+    {
+      "id": "ef699761-cf6f-47ed-8626-2e1c0f718eb5",
+      "name": "Send To Human Review (WF07)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1248,
+        320
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "QhyvlT14ogZR4UQO"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "99681b51-d08c-42a0-9cb0-70a080d00383",
+      "name": "Prepare Follow-up Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        512
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $('Compute Score and Route').item.json };"
+      }
+    },
+    {
+      "id": "3459d150-e8d9-4563-8ee1-16b36b4ef79c",
+      "name": "Schedule Follow-up (WF06)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1248,
+        512
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Yp4E1QQo6CDCzA2m"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "45c60d85-b5af-4d55-a044-de346434ac73",
+      "name": "Has Decision Maker Value?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        496,
+        512
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "dm-known",
+              "leftValue": "={{ $json.decision_maker_bool !== null && $json.decision_maker_bool !== undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "288d7444-4d64-41a0-9ca3-3134dbbd4dfc",
+      "name": "Update Decision Maker",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        720,
+        512
+      ],
+      "parameters": {
+        "operation": "update",
+        "tableId": "leads",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.lead_id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "decision_maker",
+              "fieldValue": "={{ $json.decision_maker_bool }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "W4vtTw3d4PrCkayr",
+          "name": "Supabase account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receive Qualified Lead": {
+      "main": [
+        [
+          {
+            "node": "Compute Score and Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Score and Route": {
+      "main": [
+        [
+          {
+            "node": "Update Lead Qualification",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Has Decision Maker Value?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Lead Qualification": {
+      "main": [
+        [
+          {
+            "node": "Log Routing Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Routing Decision": {
+      "main": [
+        [
+          {
+            "node": "Route Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Decision": {
+      "main": [
+        [
+          {
+            "node": "Stop - Lead Opted Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Review Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Follow-up Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Review Request": {
+      "main": [
+        [
+          {
+            "node": "Send To Human Review (WF07)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Follow-up Request": {
+      "main": [
+        [
+          {
+            "node": "Schedule Follow-up (WF06)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Decision Maker Value?": {
+      "main": [
+        [
+          {
+            "node": "Update Decision Maker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [
+    {
+      "id": "a1620a56-6be4-4bb8-86d0-c492e851e7aa",
+      "name": "Score the lead",
+      "nodeIds": [
+        "7111d3c2-5e16-488e-9871-700af52c8846",
+        "2f1ad6ff-1f4d-4818-8e61-c8d10947183b",
+        "c2531e27-341f-4c4e-a0f6-731188d3ad3f",
+        "45c60d85-b5af-4d55-a044-de346434ac73",
+        "288d7444-4d64-41a0-9ca3-3134dbbd4dfc"
+      ],
+      "description": "Takes the extracted facts, computes a 0-100 score and temperature, saves them on the lead and logs the decision"
+    },
+    {
+      "id": "4769a382-eb9f-46d2-a42f-4f3e9d9e5f41",
+      "name": "Send to human review",
+      "nodeIds": [
+        "2ec04507-c02c-4c76-adc2-446f7755c0d5",
+        "ef699761-cf6f-47ed-8626-2e1c0f718eb5"
+      ],
+      "description": "Flagged, low-confidence or sensitive leads become a pending review item instead of automatic outreach"
+    },
+    {
+      "id": "69a5aee0-6289-4d4b-8188-7ba85af1ff53",
+      "name": "Schedule follow-up",
+      "nodeIds": [
+        "99681b51-d08c-42a0-9cb0-70a080d00383",
+        "3459d150-e8d9-4563-8ee1-16b36b4ef79c"
+      ],
+      "description": "Clean leads get a follow-up job timed by temperature, within business hours"
+    }
+  ]
+}
