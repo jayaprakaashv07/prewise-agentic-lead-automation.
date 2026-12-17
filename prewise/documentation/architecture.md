@@ -27,3 +27,37 @@ WF09: manual evaluation harness -> WF04 (30 leads x V1/V2) -> metrics -> lead_ev
 - WF08 is the only place that increments `attempt_count`; jobs at the limit stay FAILED. No sender exists in this system.
 - Webhooks (WF01, WF02, WF07) use n8n Header Auth with credential `Header Auth account`. The n8n Webhook node (v2.3) does not support a "Custom Auth" mode.
 - Sub-workflow calls use workflow IDs; they must be remapped after import.
+## Visual Workflow Diagram
+
+```mermaid
+flowchart TD
+    A["Instagram Lead Capture (WF01)"] --> C["Supabase: Store Lead"]
+    B["Website Lead Capture (WF02)"] --> C
+
+    C --> D["Shared Processing Engine (WF03)"]
+    D --> E{"Consent valid?"}
+
+    E -->|No| F["Log Suppression Event"]
+    F --> G["Stop Processing"]
+
+    E -->|Yes| H["AI Qualification (WF04)"]
+    H --> I["Validate Structured Output"]
+    I --> J["Lead Scoring and Routing (WF05)"]
+
+    J --> K{"Decision Route"}
+
+    K -->|HOT / WARM / COLD follow-up| L["Follow-up Scheduler (WF06)"]
+    L --> M["Create Pending Follow-up Job"]
+
+    K -->|Human Review| N["Human Review (WF07)"]
+    N --> O["Approve / Reject / Escalate"]
+
+    K -->|Opted Out| P["Stop Contact"]
+
+    Q["Error Handling (WF08)"] -.-> R["Log Errors and Retry Eligible Jobs"]
+
+    S["Evaluation Harness (WF09)"] --> T["Synthetic Dataset and Metrics"]
+    T --> H
+```
+
+**Important:** WF06 currently creates scheduled jobs only. It does not send emails or messages. WF08 retry and error-trigger integration is not fully verified.
