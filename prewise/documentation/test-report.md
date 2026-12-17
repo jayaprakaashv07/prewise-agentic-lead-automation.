@@ -57,3 +57,27 @@ All nine are unpublished drafts. The WF04 and WF09 repairs (V1 enum list; AI-onl
 - WF09 injection/sensitive detection reflects the WF04 pipeline (model output or regex), not the model alone.
 - Synthetic test rows remain in Supabase (see migration notes).
 - The system must not be described as production-ready.
+## 7. Evaluation conclusion and next steps
+
+### Conclusion
+
+The prototype demonstrates several core capabilities through individual runtime tests, including consent suppression, AI qualification, lead scoring, follow-up scheduling, duplicate-pending-job prevention, and human-review state transitions.
+
+However, the available evidence is insufficient to establish full workflow reliability or classification performance across the 30-lead dataset.
+
+### Outstanding evaluation work
+
+The following work remains necessary:
+
+1. Restore OpenRouter credits or configure an available model.
+2. Run all 30 synthetic leads through the repaired WF09 evaluation workflow.
+3. Run both V1 and V2 prompts against the same dataset.
+4. Calculate the confusion matrix, per-class precision and recall, overall accuracy, and HOT lead recall.
+5. Verify extraction accuracy, routing correctness, and duplicate handling.
+6. Record latency and model cost where reliable measurements are available.
+7. Investigate and document failed or unexpected cases.
+8. Complete end-to-end workflow tests after resolving workflow activation and integration dependencies.
+
+### Final assessment
+
+This submission should be considered a partially runtime-tested development prototype. Static validation and selected component tests provide useful evidence, but complete evaluation, delivery integration, and production-readiness verification remain outstanding.
