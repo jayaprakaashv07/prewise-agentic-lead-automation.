@@ -208,3 +208,9 @@ It represents a development and evaluation prototype. Production readiness requi
 **Project:** Prewise Agentic AI Lead Automation  
 **Version:** 1.0  
 **Status:** Development prototype
+
+## Demo Video
+
+**Project Demonstration:** [Watch the Loom Demo](https://www.loom.com/share/ac1033d6ab4f4976affcc40cc10a6f79)
+
+The video demonstrates the Agentic AI Lead Automation System, including workflow architecture, lead qualification, Hot/Warm/Cold scoring examples, adversarial input handling, human review, and evaluation.
