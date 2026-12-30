@@ -57,6 +57,7 @@ All nine are unpublished drafts. The WF04 and WF09 repairs (V1 enum list; AI-onl
 - WF09 injection/sensitive detection reflects the WF04 pipeline (model output or regex), not the model alone.
 - Synthetic test rows remain in Supabase (see migration notes).
 - The system must not be described as production-ready.
+
 ## 7. Evaluation conclusion and next steps
 
 ### Conclusion

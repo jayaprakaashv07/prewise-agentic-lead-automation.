@@ -27,6 +27,7 @@ WF09: manual evaluation harness -> WF04 (30 leads x V1/V2) -> metrics -> lead_ev
 - WF08 is the only place that increments `attempt_count`; jobs at the limit stay FAILED. No sender exists in this system.
 - Webhooks (WF01, WF02, WF07) use n8n Header Auth with credential `Header Auth account`. The n8n Webhook node (v2.3) does not support a "Custom Auth" mode.
 - Sub-workflow calls use workflow IDs; they must be remapped after import.
+
 ## Visual Workflow Diagram
 
 ```mermaid
