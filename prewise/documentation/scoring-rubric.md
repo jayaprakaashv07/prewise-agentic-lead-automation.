@@ -44,8 +44,6 @@ The prompt allows a one-level adjustment when the amount is clearly out of propo
 
 If prompt injection is detected, the score is capped at 50 before the temperature is assigned, so a flagged lead can never be HOT.
 
-> **Known difference:** `mini-prd.md` (FR3) lists HOT as 70 to 100, WARM as 40 to 69 and COLD as 0 to 39. The workflows use the thresholds in the table above.
-
 ## 3. Routing
 
 WF03 stops leads that have opted out, have no contact consent or have no readable stored record before they reach scoring. For the leads that arrive, WF05 applies the first rule that matches:

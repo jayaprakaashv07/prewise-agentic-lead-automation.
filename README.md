@@ -19,7 +19,7 @@ The Agentic AI Lead Automation System is designed to capture, process, qualify, 
 
 - **n8n** — workflow orchestration and automation.
 - **Supabase PostgreSQL** — lead and operational data storage.
-- **OpenAI API** — AI-assisted lead qualification and related language tasks.
+- **OpenRouter** — LLM access for AI-assisted lead qualification and related language tasks.
 - **JavaScript** — workflow logic and data transformations.
 - **GitHub** — source control and project collaboration.
 
