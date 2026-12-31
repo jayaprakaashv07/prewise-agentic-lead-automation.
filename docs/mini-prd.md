@@ -70,9 +70,9 @@ The output must follow a defined schema. Invalid or unavailable model responses 
 
 Every lead must receive a score from 0 to 100 and a classification:
 
-- HOT: 70–100.
-- WARM: 40–69.
-- COLD: 0–39.
+- HOT: 75–100.
+- WARM: 45–74.
+- COLD: 0–44.
 
 Each decision must include a reason and confidence value.
 
